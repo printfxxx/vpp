@@ -1,0 +1,25 @@
+# Copyright 2019-2025 NXP
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+set(CMAKE_CROSSCOMPILING "TRUE")
+
+set(CMAKE_C_COMPILER $ENV{CROSS_COMPILE}gcc)
+set(CMAKE_CXX_COMPILER $ENV{CROSS_COMPILE}g++)
+
+set(CMAKE_SYSROOT $ENV{CROSS_SYSROOT})
+string(REGEX REPLACE " +" ";" CMAKE_FIND_ROOT_PATH $ENV{CROSS_FIND_ROOT_PATH})
+
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY BOTH)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
