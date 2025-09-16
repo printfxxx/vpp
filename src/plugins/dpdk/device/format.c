@@ -16,6 +16,7 @@
 #include <vppinfra/vec.h>
 #include <vppinfra/format.h>
 #include <assert.h>
+#include <ctype.h>
 
 #define __USE_GNU
 #include <dlfcn.h>

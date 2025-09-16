@@ -140,6 +140,7 @@ prepare_linked_xform (struct rte_crypto_sym_xform *xforms,
   return 0;
 }
 
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
 static_always_inline void
 cryptodev_session_del (struct rte_cryptodev_sym_session *sess)
 {
@@ -155,6 +156,21 @@ cryptodev_session_del (struct rte_cryptodev_sym_session *sess)
 
   rte_cryptodev_sym_session_free (sess);
 }
+#else
+static_always_inline void
+cryptodev_session_del (void *sess)
+{
+  u32 n_devs, i;
+
+  if (sess == NULL)
+    return;
+
+  n_devs = rte_cryptodev_count ();
+
+  for (i = 0; i < n_devs; i++)
+    rte_cryptodev_sym_session_free (i, sess);
+}
+#endif
 
 static int
 check_cipher_support (enum rte_crypto_cipher_algorithm algo, u32 key_size)
@@ -380,12 +396,17 @@ cryptodev_session_create (vlib_main_t *vm, vnet_crypto_key_index_t idx,
   cryptodev_numa_data_t *numa_data;
   cryptodev_inst_t *dev_inst;
   vnet_crypto_key_t *key = vnet_crypto_get_key (idx);
-  struct rte_mempool *sess_pool, *sess_priv_pool;
+  struct rte_mempool *sess_pool;
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
+  struct rte_mempool *sess_priv_pool;
+  struct rte_cryptodev_sym_session *sessions[CRYPTODEV_N_OP_TYPES] = { 0 };
+#else
+  void *sessions[CRYPTODEV_N_OP_TYPES] = { 0 };
+#endif
   cryptodev_session_pool_t *sess_pools_elt;
   cryptodev_key_t *ckey = vec_elt_at_index (cmt->keys, idx);
   struct rte_crypto_sym_xform xforms_enc[2] = { { 0 } };
   struct rte_crypto_sym_xform xforms_dec[2] = { { 0 } };
-  struct rte_cryptodev_sym_session *sessions[CRYPTODEV_N_OP_TYPES] = { 0 };
   struct rte_cryptodev_info dev_info;
   u32 numa_node = vm->numa_node;
   clib_error_t *error;
@@ -427,6 +448,7 @@ cryptodev_session_create (vlib_main_t *vm, vnet_crypto_key_index_t idx,
     }
 
   sess_pool = sess_pools_elt->sess_pool;
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
   sess_priv_pool = sess_pools_elt->sess_priv_pool;
 
   sessions[CRYPTODEV_OP_TYPE_ENCRYPT] =
@@ -434,7 +456,7 @@ cryptodev_session_create (vlib_main_t *vm, vnet_crypto_key_index_t idx,
 
   sessions[CRYPTODEV_OP_TYPE_DECRYPT] =
     rte_cryptodev_sym_session_create (sess_pool);
-
+#endif
   if (key->type == VNET_CRYPTO_KEY_TYPE_LINK)
     ret = prepare_linked_xform (xforms_enc, CRYPTODEV_OP_TYPE_ENCRYPT, key);
   else
@@ -455,6 +477,7 @@ cryptodev_session_create (vlib_main_t *vm, vnet_crypto_key_index_t idx,
     {
       u32 dev_id = dev_inst->dev_id;
       rte_cryptodev_info_get (dev_id, &dev_info);
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
       u32 driver_id = dev_info.driver_id;
 
       /* if the session is already configured for the driver type, avoid
@@ -471,11 +494,23 @@ cryptodev_session_create (vlib_main_t *vm, vnet_crypto_key_index_t idx,
 	sess_priv_pool);
       if (ret < 0)
 	goto clear_key;
+#else
+      sessions[CRYPTODEV_OP_TYPE_ENCRYPT] =
+	rte_cryptodev_sym_session_create (dev_id, xforms_enc, sess_pool);
+      sessions[CRYPTODEV_OP_TYPE_DECRYPT] =
+	rte_cryptodev_sym_session_create (dev_id, xforms_enc, sess_pool);
+#endif
     }
 
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
   sessions[CRYPTODEV_OP_TYPE_ENCRYPT]->opaque_data = aad_len;
   sessions[CRYPTODEV_OP_TYPE_DECRYPT]->opaque_data = aad_len;
-
+#else
+  rte_cryptodev_sym_session_opaque_data_set (sessions[CRYPTODEV_OP_TYPE_ENCRYPT],
+					    aad_len);
+  rte_cryptodev_sym_session_opaque_data_set (sessions[CRYPTODEV_OP_TYPE_DECRYPT],
+					    aad_len);
+#endif
   CLIB_MEMORY_STORE_BARRIER ();
   ckey->keys[numa_node][CRYPTODEV_OP_TYPE_ENCRYPT] =
     sessions[CRYPTODEV_OP_TYPE_ENCRYPT];
@@ -737,7 +772,9 @@ cryptodev_configure (vlib_main_t *vm, u32 cryptodev_id)
       struct rte_cryptodev_qp_conf qp_cfg;
 
       qp_cfg.mp_session = 0;
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
       qp_cfg.mp_session_private = 0;
+#endif
       qp_cfg.nb_descriptors = CRYPTODEV_NB_CRYPTO_OPS;
 
       ret = rte_cryptodev_queue_pair_setup (cryptodev_id, i, &qp_cfg,

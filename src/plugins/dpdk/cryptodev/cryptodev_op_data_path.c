@@ -127,7 +127,11 @@ cryptodev_frame_linked_algs_enqueue (vlib_main_t *vm,
   clib_pmalloc_main_t *pm = vm->physmem_main.pmalloc_main;
   cryptodev_engine_thread_t *cet = cmt->per_thread_data + vm->thread_index;
   vnet_crypto_async_frame_elt_t *fe;
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
   struct rte_cryptodev_sym_session *sess = 0;
+#else
+  void *sess = 0;
+#endif
   cryptodev_op_t **cop;
   u32 *bi;
   u32 n_enqueue, n_elts;
@@ -246,7 +250,11 @@ cryptodev_frame_aead_enqueue (vlib_main_t *vm,
   clib_pmalloc_main_t *pm = vm->physmem_main.pmalloc_main;
   cryptodev_engine_thread_t *cet = cmt->per_thread_data + vm->thread_index;
   vnet_crypto_async_frame_elt_t *fe;
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
   struct rte_cryptodev_sym_session *sess = 0;
+#else
+  void *sess = 0;
+#endif
   cryptodev_op_t **cop;
   u32 *bi;
   u32 n_enqueue = 0, n_elts;
@@ -306,7 +314,11 @@ cryptodev_frame_aead_enqueue (vlib_main_t *vm,
 		}
 	    }
 	  else if (PREDICT_FALSE (
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
 		     key->keys[vm->numa_node][op_type]->opaque_data !=
+#else
+		     rte_cryptodev_sym_session_opaque_data_get(key->keys[vm->numa_node][op_type]) !=
+#endif
 		     aad_len))
 	    {
 	      cryptodev_sess_handler (vm, VNET_CRYPTO_KEY_OP_DEL,

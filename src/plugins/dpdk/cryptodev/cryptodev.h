@@ -84,7 +84,11 @@ typedef enum
 /* Cryptodev session data, one data per direction per numa */
 typedef struct
 {
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
   struct rte_cryptodev_sym_session ***keys;
+#else
+  void ***keys;
+#endif
 } cryptodev_key_t;
 
 /* Replicate DPDK rte_cryptodev_sym_capability structure with key size ranges
@@ -163,7 +167,11 @@ typedef struct
       u16 aad_index;
       u8 *aad_buf;
       u64 aad_phy_addr;
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
       struct rte_cryptodev_sym_session *reset_sess;
+#else
+      void *reset_sess;
+#endif
     };
   };
   u16 cryptodev_id;

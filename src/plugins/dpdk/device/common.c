@@ -135,10 +135,11 @@ dpdk_device_setup (dpdk_device_t * xd)
 		  format_dpdk_tx_offload_caps, txo);
 
   /* Enable flow director when flows exist */
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
   if (xd->supported_flow_actions &&
       (xd->flags & DPDK_DEVICE_FLAG_RX_FLOW_OFFLOAD) != 0)
     conf.fdir_conf.mode = RTE_FDIR_MODE_PERFECT;
-
+#endif
   /* finalize configuration */
   conf.rxmode.offloads = rxo;
   conf.txmode.offloads = txo;

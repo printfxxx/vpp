@@ -989,7 +989,9 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
   int eal_no_hugetlb = 0;
   u8 no_pci = 0;
   u8 no_vmbus = 0;
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
   u8 no_dsa = 0;
+#endif
   u8 file_prefix = 0;
   u8 *socket_mem = 0;
   u8 *huge_dir_path = 0;
@@ -1100,8 +1102,10 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
 	  tmp = format (0, "--no-pci%c", 0);
 	  vec_add1 (conf->eal_init_args, tmp);
 	}
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
       else if (unformat (input, "no-dsa"))
 	no_dsa = 1;
+#endif
       else if (unformat (input, "blacklist %U", unformat_vlib_vmbus_addr,
 			 &vmbus_addr))
 	{
@@ -1311,6 +1315,7 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
 
   vm = vlib_get_main ();
 
+#if RTE_VERSION < RTE_VERSION_NUM(22, 11, 0, 0)
   if (no_dsa)
     {
       struct rte_bus *bus;
@@ -1318,6 +1323,7 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
       if (bus)
 	rte_bus_unregister (bus);
     }
+#endif
   /* make copy of args as rte_eal_init tends to mess up with arg array */
   for (i = 1; i < vec_len (conf->eal_init_args); i++)
     conf->eal_init_args_str = format (conf->eal_init_args_str, "%s ",
