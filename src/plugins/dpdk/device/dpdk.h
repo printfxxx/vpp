@@ -291,6 +291,11 @@ typedef struct
   u32 min_pmp_count;
   u32 max_pmp_count;
 
+  /*
+   * flag indicating that create dma mapping by fslmc bus driver
+   */
+  u8 fslmc_bus_dmamap;
+
   /* per-device config */
   dpdk_device_config_t default_devconf;
   dpdk_device_config_t *dev_confs;

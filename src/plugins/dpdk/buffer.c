@@ -28,6 +28,8 @@
 #include <dpdk/buffer.h>
 #include <dpdk/device/dpdk.h>
 
+#include <bus_fslmc_driver.h>
+
 STATIC_ASSERT (VLIB_BUFFER_PRE_DATA_SIZE == RTE_PKTMBUF_HEADROOM,
 	       "VLIB_BUFFER_PRE_DATA_SIZE must be equal to RTE_PKTMBUF_HEADROOM");
 
@@ -232,14 +234,24 @@ dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
 	  uword pa = (iova_mode == RTE_IOVA_VA) ?
 	    pointer_to_uword (va) : pm->page_table[i];
 
-	  if (do_vfio_map &&
+	  if (do_vfio_map)
+	    {
+	      if (dpdk_config_main.fslmc_bus_dmamap)
+	        {
+		  if (rte_fslmc_vfio_mem_dmamap (pointer_to_uword (va), pa, page_sz))
+		    do_vfio_map = 0;
+	        }
+	      else
+	        {
 #if RTE_VERSION < RTE_VERSION_NUM(19, 11, 0, 0)
-	      rte_vfio_dma_map (pointer_to_uword (va), pa, page_sz))
+		  if (rte_vfio_dma_map (pointer_to_uword (va), pa, page_sz))
 #else
-	      rte_vfio_container_dma_map (RTE_VFIO_DEFAULT_CONTAINER_FD,
-					  pointer_to_uword (va), pa, page_sz))
+		  if (rte_vfio_container_dma_map (RTE_VFIO_DEFAULT_CONTAINER_FD,
+						  pointer_to_uword (va), pa, page_sz))
 #endif
-	    do_vfio_map = 0;
+		    do_vfio_map = 0;
+		}
+	    }
 
 	  struct rte_mempool_memhdr *memhdr;
 	  memhdr = clib_mem_alloc (sizeof (*memhdr));

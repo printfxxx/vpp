@@ -65,6 +65,10 @@ static dpdk_driver_t dpdk_drivers[] = {
     .program_vlans = 1,
   },
   {
+    .drivers = DPDK_DRIVERS ({ "net_dpaa", "NXP DPAA Mac" }),
+    .interface_name_prefix = "GigabitEthernet",
+  },
+  {
     .drivers = DPDK_DRIVERS ({ "net_dpaa2", "NXP DPAA2 Mac" }),
     .interface_name_prefix = "TenGigabitEthernet",
   },

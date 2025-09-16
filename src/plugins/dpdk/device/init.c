@@ -1039,6 +1039,8 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
       else if (unformat (input, "plat-mpool %u,%u,%u", &conf->target_pmp_count,
 			 &conf->min_pmp_count, &conf->max_pmp_count))
 	;
+      else if (unformat (input, "fslmc-bus-dmamap"))
+	conf->fslmc_bus_dmamap = 1;
       else if (unformat (input, "dev default %U", unformat_vlib_cli_sub_input,
 			 &sub_input))
 	{
