@@ -1036,6 +1036,9 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
       else if (unformat (input, "max-simd-bitwidth %U",
 			 unformat_max_simd_bitwidth, &conf->max_simd_bitwidth))
 	;
+      else if (unformat (input, "plat-mpool %u,%u,%u", &conf->target_pmp_count,
+			 &conf->min_pmp_count, &conf->max_pmp_count))
+	;
       else if (unformat (input, "dev default %U", unformat_vlib_cli_sub_input,
 			 &sub_input))
 	{
@@ -1346,6 +1349,17 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
 					DPDK_MAX_SIMD_BITWIDTH_256 ?
 				      RTE_VECT_SIMD_256 :
 				      RTE_VECT_SIMD_512);
+
+  if (conf->target_pmp_count)
+    {
+      conf->min_pmp_count = clib_min (conf->target_pmp_count, conf->min_pmp_count);
+      conf->max_pmp_count = clib_max (conf->target_pmp_count, conf->max_pmp_count);
+    }
+  else
+    {
+      conf->min_pmp_count = 0;
+      conf->max_pmp_count = 0;
+    }
 
   /* lazy umount hugepages */
   umount2 ((char *) huge_dir_path, MNT_DETACH);

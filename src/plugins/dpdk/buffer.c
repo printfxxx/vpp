@@ -22,9 +22,11 @@
 #include <rte_cryptodev.h>
 #include <rte_vfio.h>
 #include <rte_version.h>
+#include <rte_mbuf_pool_ops.h>
 
 #include <vlib/vlib.h>
 #include <dpdk/buffer.h>
+#include <dpdk/device/dpdk.h>
 
 STATIC_ASSERT (VLIB_BUFFER_PRE_DATA_SIZE == RTE_PKTMBUF_HEADROOM,
 	       "VLIB_BUFFER_PRE_DATA_SIZE must be equal to RTE_PKTMBUF_HEADROOM");
@@ -33,17 +35,20 @@ extern struct rte_mbuf *dpdk_mbuf_template_by_pool_index;
 #ifndef CLIB_MARCH_VARIANT
 struct rte_mempool **dpdk_mempool_by_buffer_pool_index = 0;
 struct rte_mempool **dpdk_no_cache_mempool_by_buffer_pool_index = 0;
+struct rte_mempool **dpdk_platform_mempool_by_buffer_pool_index = 0;
 struct rte_mbuf *dpdk_mbuf_template_by_pool_index = 0;
+dpdk_platform_mempool_count_t *dpdk_platform_mempool_count_by_buffer_pool_index;
 
 clib_error_t *
 dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
 {
   uword buffer_mem_start = vm->buffer_main->buffer_mem_start;
-  struct rte_mempool *mp, *nmp;
+  struct rte_mempool *mp, *nmp, *pmp = NULL;
   struct rte_pktmbuf_pool_private priv;
   enum rte_iova_mode iova_mode;
-  u32 i;
+  u32 i, n;
   u8 *name = 0;
+  dpdk_platform_mempool_count_t *pmp_count;
 
   u32 elt_size =
     sizeof (struct rte_mbuf) + sizeof (vlib_buffer_t) + bp->data_size;
@@ -52,6 +57,10 @@ dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
   vec_validate_aligned (dpdk_mempool_by_buffer_pool_index, bp->index,
 			CLIB_CACHE_LINE_BYTES);
   vec_validate_aligned (dpdk_no_cache_mempool_by_buffer_pool_index, bp->index,
+			CLIB_CACHE_LINE_BYTES);
+  vec_validate_aligned (dpdk_platform_mempool_by_buffer_pool_index, bp->index,
+			CLIB_CACHE_LINE_BYTES);
+  vec_validate_aligned (dpdk_platform_mempool_count_by_buffer_pool_index, bp->index,
 			CLIB_CACHE_LINE_BYTES);
 
   /* normal mempool */
@@ -81,15 +90,36 @@ dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
 				"failed to create non-cache mempool for numa nude %u",
 				bp->index);
     }
+  vec_reset_length (name);
+
+  if (dpdk_config_main.target_pmp_count)
+    {
+      name = format (name, "vpp pool %u (platform)%c", bp->index, 0);
+      pmp = rte_mempool_create_empty ((char *) name, bp->n_buffers,
+				      elt_size, 0, sizeof (priv),
+				      bp->numa_node, 0);
+    if (!pmp)
+      {
+	rte_mempool_free (mp);
+	rte_mempool_free (nmp);
+	vec_free (name);
+	return clib_error_return (0,
+				  "failed to create platform mempool for numa nude %u",
+				  bp->index);
+      }
+    }
   vec_free (name);
 
   dpdk_mempool_by_buffer_pool_index[bp->index] = mp;
   dpdk_no_cache_mempool_by_buffer_pool_index[bp->index] = nmp;
+  dpdk_platform_mempool_by_buffer_pool_index[bp->index] = pmp;
 
   mp->pool_id = nmp->pool_id = bp->index;
 
   rte_mempool_set_ops_byname (mp, "vpp", NULL);
   rte_mempool_set_ops_byname (nmp, "vpp-no-cache", NULL);
+  if (pmp)
+    rte_mempool_set_ops_byname (pmp, rte_mbuf_platform_mempool_ops(), NULL);
 
   /* Call the mempool priv initializer */
   memset (&priv, 0, sizeof (priv));
@@ -98,6 +128,8 @@ dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
   priv.mbuf_priv_size = VLIB_BUFFER_HDR_SIZE;
   rte_pktmbuf_pool_init (mp, &priv);
   rte_pktmbuf_pool_init (nmp, &priv);
+  if (pmp)
+    rte_pktmbuf_pool_init (pmp, &priv);
 
   iova_mode = rte_eal_iova_mode ();
 
@@ -136,6 +168,51 @@ dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
       vlib_buffer_t *b;
       b = vlib_buffer_ptr_from_index (buffer_mem_start, bp->buffers[i], 0);
       vlib_buffer_copy_template (b, &bp->buffer_template);
+    }
+
+  if (pmp)
+    {
+      if (rte_mempool_ops_alloc (pmp))
+        {
+	  rte_mempool_free (mp);
+	  rte_mempool_free (nmp);
+	  rte_mempool_free (pmp);
+	  return clib_error_return (0,
+				    "failed to alloc mempool ops for numa node %u",
+				    bp->index);
+        }
+
+      pmp_count = &dpdk_platform_mempool_count_by_buffer_pool_index[bp->index];
+      pmp_count->target = dpdk_config_main.target_pmp_count;
+      pmp_count->min = dpdk_config_main.min_pmp_count;
+      pmp_count->max = dpdk_config_main.max_pmp_count;
+      clib_atomic_store_relax_n (&pmp_count->count, 0);
+
+      for (i = 0; i < pmp_count->target; i += n)
+	{
+	  u32 j;
+	  void *obj_table[32];
+	  n = clib_min (ARRAY_LEN (obj_table), pmp_count->target - i);
+	  if (PREDICT_FALSE (rte_mempool_get_bulk (mp, obj_table, n) < 0))
+	    {
+	      rte_mempool_ops_free (mp);
+	      rte_mempool_free (mp);
+	      rte_mempool_free (nmp);
+	      rte_mempool_free (pmp);
+	      return clib_error_return (0,
+					"failed to dequeue objects from mempool for numa node %u",
+					bp->index);
+	    }
+	  for (j = 0; j < n; j++)
+	    {
+	      struct rte_mempool_objhdr *hdr = rte_mempool_get_header (obj_table[j]);
+	      struct rte_mbuf *m = obj_table[j];
+	      m->pool = hdr->mp = pmp;
+	    }
+	  rte_mempool_put_bulk (pmp, obj_table, n);
+	}
+
+      clib_atomic_fetch_add_relax (&pmp_count->count, pmp_count->target);
     }
 
   /* map DMA pages if at least one physical device exists */

@@ -158,8 +158,34 @@ tx_burst_vector_internal (vlib_main_t *vm, dpdk_device_t *xd,
 			  u8 is_shared)
 {
   dpdk_tx_queue_t *txq;
-  u32 n_retry;
+  u32 i, j, n_retry, n_buffers[vec_len (dpdk_platform_mempool_by_buffer_pool_index)];
   int n_sent = 0;
+  vlib_buffer_t *b;
+  struct rte_mbuf *s, *m;
+  struct rte_mempool *mp, *pmp;
+  struct rte_mempool_objhdr *hdr;
+  dpdk_platform_mempool_count_t *pmp_count;
+
+  clib_memset (n_buffers, 0, sizeof (n_buffers));
+
+  for (i = 0; i < n_left; i++)
+    {
+      for (j = 0, s = m = mb[i]; j < m->nb_segs; j++, s = s->next)
+        {
+	  b = vlib_buffer_from_rte_mbuf (s);
+	  if (!(pmp = dpdk_platform_mempool_by_buffer_pool_index[b->buffer_pool_index]))
+	    continue;
+	  mp = dpdk_mempool_by_buffer_pool_index[b->buffer_pool_index];
+	  pmp_count = &dpdk_platform_mempool_count_by_buffer_pool_index[b->buffer_pool_index];
+	  hdr = rte_mempool_get_header (s);
+	  if ((hdr->mp == mp) && (s->pool == mp) && (rte_mbuf_refcnt_read (s) == 1))
+	    {
+	      /* Recycle this buffer */
+	      s->pool = hdr->mp = pmp;
+	      n_buffers[b->buffer_pool_index]++;
+	    }
+        }
+    }
 
   n_retry = 16;
   txq = vec_elt_at_index (xd->tx_queues, queue_id);
@@ -180,6 +206,53 @@ tx_burst_vector_internal (vlib_main_t *vm, dpdk_device_t *xd,
       mb += n_sent;
     }
   while (n_sent && n_left && (n_retry > 0));
+
+  for (i = 0; i < n_left; i++)
+    {
+      for (j = 0, s = m = mb[i]; j < m->nb_segs; j++, s = s->next)
+        {
+	  b = vlib_buffer_from_rte_mbuf (s);
+	  if (!(pmp = dpdk_platform_mempool_by_buffer_pool_index[b->buffer_pool_index]))
+	    continue;
+	  mp = dpdk_mempool_by_buffer_pool_index[b->buffer_pool_index];
+	  hdr = rte_mempool_get_header (s);
+	  if ((hdr->mp == pmp) && (s->pool == pmp))
+	    {
+	      s->pool = hdr->mp = mp;
+	      n_buffers[b->buffer_pool_index]--;
+	    }
+        }
+    }
+
+  for (i = 0; i < ARRAY_LEN (n_buffers); i++)
+    {
+      void *obj_table[32];
+      u32 n, count;
+
+      if (PREDICT_TRUE (n_buffers[i]))
+        {
+	  pmp_count = &dpdk_platform_mempool_count_by_buffer_pool_index[i];
+	  if ((count = clib_atomic_add_fetch (&pmp_count->count, n_buffers[i])) <= pmp_count->max)
+	    continue;
+
+	  mp = dpdk_mempool_by_buffer_pool_index[i];
+	  pmp = dpdk_platform_mempool_by_buffer_pool_index[i];
+	  while (count > pmp_count->target)
+	    {
+	      n = clib_min (ARRAY_LEN (obj_table), count - pmp_count->target);
+	      if (PREDICT_FALSE (rte_mempool_get_bulk (pmp, obj_table, n) < 0))
+		break;
+	      for (j = 0; j < n; j++)
+		{
+		  struct rte_mempool_objhdr *hdr = rte_mempool_get_header(obj_table[j]);
+		  struct rte_mbuf *m = obj_table[j];
+		  m->pool = hdr->mp = mp;
+		}
+	      rte_mempool_put_bulk (mp, obj_table, n);
+	      count = clib_atomic_sub_fetch (&pmp_count->count, n);
+	    }
+	}
+    }
 
   return n_left;
 }

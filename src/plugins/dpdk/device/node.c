@@ -352,8 +352,10 @@ dpdk_device_input (vlib_main_t * vm, dpdk_main_t * dm, dpdk_device_t * xd,
   vlib_buffer_t *b0;
   u16 *next;
   u32 or_flags;
-  u32 n;
+  u32 i, n;
   int single_next = 0;
+  struct rte_mempool *mp = dpdk_mempool_by_buffer_pool_index[rxq->buffer_pool_index];
+  struct rte_mempool *pmp = dpdk_platform_mempool_by_buffer_pool_index[rxq->buffer_pool_index];
 
   dpdk_per_thread_data_t *ptd = vec_elt_at_index (dm->per_thread_data,
 						  thread_index);
@@ -377,6 +379,31 @@ dpdk_device_input (vlib_main_t * vm, dpdk_main_t * dm, dpdk_device_t * xd,
 
   if (n_rx_packets == 0)
     return 0;
+
+  if (pmp)
+    {
+      u32 n_buffers = 0;
+      struct rte_mbuf *s, *m;
+      struct rte_mempool_objhdr *hdr;
+      dpdk_platform_mempool_count_t *pmp_count;
+
+      pmp_count = &dpdk_platform_mempool_count_by_buffer_pool_index[rxq->buffer_pool_index];
+
+      for (i = 0; i < n_rx_packets; i++)
+        {
+	  for (n = 0, s = m = ptd->mbufs[i]; n < m->nb_segs; n++, s = s->next)
+	    {
+	      hdr = rte_mempool_get_header (s);
+	      if ((hdr->mp == pmp) && (s->pool == pmp))
+	        {
+		  s->pool = hdr->mp = mp;
+		  n_buffers++;
+	        }
+	    }
+        }
+
+      clib_atomic_fetch_sub_relax (&pmp_count->count, n_buffers);
+    }
 
   /* Update buffer template */
   vnet_buffer (bt)->sw_if_index[VLIB_RX] = xd->sw_if_index;
@@ -544,6 +571,7 @@ VLIB_NODE_FN (dpdk_input_node) (vlib_main_t * vm, vlib_node_runtime_t * node,
   uword n_rx_packets = 0;
   vnet_hw_if_rxq_poll_vector_t *pv;
   u32 thread_index = vm->thread_index;
+  int i, j;
 
   /*
    * Poll all devices on this cpu for input/interrupts.
@@ -551,12 +579,46 @@ VLIB_NODE_FN (dpdk_input_node) (vlib_main_t * vm, vlib_node_runtime_t * node,
 
   pv = vnet_hw_if_get_rxq_poll_vector (vm, node);
 
-  for (int i = 0; i < vec_len (pv); i++)
+  for (i = 0; i < vec_len (pv); i++)
     {
       xd = vec_elt_at_index (dm->devices, pv[i].dev_instance);
       n_rx_packets +=
 	dpdk_device_input (vm, dm, xd, node, thread_index, pv[i].queue_id);
     }
+
+  for (i = 0; i < vec_len (pv); i++)
+    {
+      void *obj_table[32];
+      u32 n, count;
+      dpdk_rx_queue_t *rxq;
+      struct rte_mempool *mp, *pmp;
+      dpdk_platform_mempool_count_t *pmp_count;
+
+      xd = vec_elt_at_index (dm->devices, pv[i].dev_instance);
+      rxq = vec_elt_at_index (xd->rx_queues, pv[i].queue_id);
+      if (!(pmp = dpdk_platform_mempool_by_buffer_pool_index[rxq->buffer_pool_index]))
+	continue;
+      mp = dpdk_mempool_by_buffer_pool_index[rxq->buffer_pool_index];
+      pmp_count = &dpdk_platform_mempool_count_by_buffer_pool_index[rxq->buffer_pool_index];
+      if ((count = clib_atomic_load_relax_n (&pmp_count->count)) >= pmp_count->min)
+	continue;
+
+      while (count < pmp_count->target)
+        {
+	  n = clib_min (ARRAY_LEN (obj_table), pmp_count->target - count);
+	  if (PREDICT_FALSE (rte_mempool_get_bulk (mp, obj_table, n) < 0))
+	    break;
+	  for (j = 0; j < n; j++)
+	    {
+	      struct rte_mempool_objhdr *hdr = rte_mempool_get_header(obj_table[j]);
+	      struct rte_mbuf *m = obj_table[j];
+	      m->pool = hdr->mp = pmp;
+	    }
+	  rte_mempool_put_bulk (pmp, obj_table, n);
+	  count = clib_atomic_add_fetch (&pmp_count->count, n);
+        }
+    }
+
   return n_rx_packets;
 }
 

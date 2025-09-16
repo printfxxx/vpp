@@ -284,6 +284,13 @@ typedef struct
    */
   u8 interface_name_format_decimal;
 
+  /*
+   * target/minimum/maximum number of buffers in platform mempool
+   */
+  u32 target_pmp_count;
+  u32 min_pmp_count;
+  u32 max_pmp_count;
+
   /* per-device config */
   dpdk_device_config_t default_devconf;
   dpdk_device_config_t *dev_confs;

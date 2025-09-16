@@ -235,14 +235,15 @@ retry:
 	vm, vnet_hw_if_get_rx_queue_numa_node (vnm, rxq->queue_index));
       vlib_buffer_pool_t *bp = vlib_get_buffer_pool (vm, bpidx);
       struct rte_mempool *mp = dpdk_mempool_by_buffer_pool_index[bpidx];
+      struct rte_mempool *pmp = dpdk_platform_mempool_by_buffer_pool_index[bpidx];
 
       rv = rte_eth_rx_queue_setup (xd->port_id, j, xd->conf.n_rx_desc,
-				   xd->cpu_socket, 0, mp);
+				   xd->cpu_socket, 0, pmp ? : mp);
 
       /* retry with any other CPU socket */
       if (rv < 0)
 	rv = rte_eth_rx_queue_setup (xd->port_id, j, xd->conf.n_rx_desc,
-				     SOCKET_ID_ANY, 0, mp);
+				     SOCKET_ID_ANY, 0, pmp ? : mp);
 
       rxq->buffer_pool_index = bp->index;
 
