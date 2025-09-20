@@ -875,20 +875,11 @@ remove_unsupported_param_size (u32 **param_sizes, u32 param_size_min,
 
   while (i < vec_len (*param_sizes))
     {
-      u32 found_param = 0;
-      for (cap_param_size = param_size_min; cap_param_size <= param_size_max;
-	   cap_param_size += increment)
-	{
-	  if ((*param_sizes)[i] == cap_param_size)
-	    {
-	      found_param = 1;
-	      break;
-	    }
-	  if (increment == 0)
-	    break;
-	}
-      if (!found_param)
-	/* no such param_size in cap so delete  this size in temp_cap params */
+      cap_param_size = (*param_sizes)[i];
+      if ((cap_param_size < param_size_min) ||
+	  (cap_param_size > param_size_max) ||
+	  ((cap_param_size - param_size_min) % increment))
+	/* no such param_size in cap so delete this size in temp_cap params */
 	vec_delete (*param_sizes, 1, i);
       else
 	i++;
