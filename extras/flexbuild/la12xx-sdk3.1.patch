@@ -1,0 +1,55 @@
+From e15b3109c38e9341a61b47017cd76e42834911d5 Mon Sep 17 00:00:00 2001
+From: brick <brick.yang@nxp.com>
+Date: Sat, 18 Oct 2025 23:22:35 +0800
+Subject: [PATCH] Add support for build and pack VPP
+
+Signed-off-by: brick <brick.yang@nxp.com>
+---
+ packages/apps/networking/vpp.mk | 16 ++++++----------
+ 1 file changed, 6 insertions(+), 10 deletions(-)
+ mode change 100755 => 100644 packages/apps/networking/vpp.mk
+
+diff --git a/packages/apps/networking/vpp.mk b/packages/apps/networking/vpp.mk
+old mode 100755
+new mode 100644
+index 36f4a329..b15b53c2
+--- a/packages/apps/networking/vpp.mk
++++ b/packages/apps/networking/vpp.mk
+@@ -20,13 +20,8 @@ ifeq ($(DESTARCH),arm64)
+ 	 if [ ! -d $(DESTDIR)/usr/local/dpdk ]; then \
+ 	     flex-builder -c dpdk -r $(DISTROTYPE):$(DISTROSCALE) -f $(CFGLISTYML); \
+ 	 fi && \
+-	 export CROSS_PREFIX=aarch64-linux-gnu && \
+-	 export CROSS_TOOLCHAIN=/usr && \
+ 	 export CROSS_SYSROOT=$(RFSDIR) && \
+-	 export ARCH=arm64 && export OPENSSL_PATH=$(RFSDIR)/usr && \
+-	 export EXTRA_INC=$(RFSDIR)/usr/include/aarch64-linux-gnu && \
+-	 export EXTRA_LIBS=$(RFSDIR)/lib/aarch64-linux-gnu && \
+-	 export DPDK_PATH=$(DESTDIR)/usr/local && \
++	 export CROSS_FIND_ROOT_PATH="$(DESTDIR)/usr/local" && \
+ 	 export FORCE="-y" && \
+ 	 export LD_LIBRARY_PATH=$(DESTDIR)/usr/local/lib:$(RFSDIR)/lib/aarch64-linux-gnu:$(RFSDIR)/lib && \
+ 	 if [ ! -f /usr/lib/python3.8/_sysconfigdata_m_linux_aarch64-linux-gnu.py ]; then \
+@@ -40,14 +35,15 @@ ifeq ($(DESTARCH),arm64)
+          fi && \
+ 	 if [ -f $(RFSDIR)/usr/bin/ninja ]; then sudo mv $(RFSDIR)/usr/bin/ninja $(RFSDIR)/usr/bin/.ninja; fi && \
+ 	 cd $(NETDIR)/vpp && \
+-	 sed -i -e "s/-Werror -Wall//g" -e "/^#check_c_compiler_flag/s/#//g" \
+-	        -e "/^#		      compiler_flag_no_address/s/#//g" src/CMakeLists.txt && \
++	 sed -i -e '/vpp_configure_depend += external-install/d' build-data/packages/vpp.mk && \
+ 	 $(MAKE) -j$(JOBS) install-dep && \
+ 	 cd build-root && \
+ 	 $(MAKE) -j$(JOBS) distclean && \
+-	 $(MAKE) -j$(JOBS) V=0 PLATFORM=dpaa TAG=dpaa vpp-package-deb && \
++	 $(MAKE) -j$(JOBS) V=0 PLATFORM=dpaa TAG=dpaa vpp-install && \
++	 cd install-dpaa-aarch64/vpp && \
++	 mkdir -p usr/ && mv bin include lib share usr/ && \
+ 	 mkdir -p $(DESTDIR)/usr/local/vpp && \
+-	 cp -vf *.deb $(DESTDIR)/usr/local/vpp && \
++	 tar czf $(DESTDIR)/usr/local/vpp/vpp.tgz etc/ usr/ && \
+ 	 if [ -f $(RFSDIR)/usr/bin/.ninja ]; then sudo mv $(RFSDIR)/usr/bin/.ninja $(RFSDIR)/usr/bin/ninja; fi && \
+ 	 $(call fbprint_d,"vpp")
+ endif
+-- 
+2.51.0
+
